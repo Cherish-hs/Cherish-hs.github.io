@@ -20,16 +20,33 @@
   /* ---------------- 阅读进度条 + 回到顶部 ---------------- */
   var bar = document.getElementById('progress-bar');
   var topBtn = document.getElementById('back-to-top');
+  var scrollMax = 0;
+  var scrollQueued = false;
 
-  function onScroll() {
+  function measureScroll() {
     var h = document.documentElement;
-    var max = h.scrollHeight - h.clientHeight;
-    var p = max > 0 ? h.scrollTop / max : 0;
-    if (bar) bar.style.transform = 'scaleX(' + p + ')';
-    if (topBtn) topBtn.classList.toggle('show', h.scrollTop > 420);
+    scrollMax = h.scrollHeight - h.clientHeight;
   }
-  window.addEventListener('scroll', onScroll, { passive: true });
-  onScroll();
+
+  function paintScroll() {
+    scrollQueued = false;
+    var top = window.scrollY || document.documentElement.scrollTop || 0;
+    var p = scrollMax > 0 ? Math.min(1, top / scrollMax) : 0;
+    if (bar) bar.style.transform = 'scaleX(' + p + ')';
+    if (topBtn) topBtn.classList.toggle('show', top > 420);
+  }
+
+  // 滚动事件每帧可能触发多次：合并到一次 rAF，避免重复读写样式
+  window.addEventListener('scroll', function () {
+    if (!scrollQueued) {
+      scrollQueued = true;
+      requestAnimationFrame(paintScroll);
+    }
+  }, { passive: true });
+  window.addEventListener('resize', measureScroll);
+  window.addEventListener('load', measureScroll);
+  measureScroll();
+  paintScroll();
 
   if (topBtn) {
     topBtn.addEventListener('click', function () {
@@ -159,11 +176,14 @@
 
     // 根据屏幕大小决定粒子数量，保证性能
     var COUNT = Math.min(
-      85,
-      Math.max(30, Math.floor(window.innerWidth * window.innerHeight / 22000))
+      48,
+      Math.max(20, Math.floor(window.innerWidth * window.innerHeight / 34000))
     );
     var LINK_DIST = 130;          // 粒子连线距离
+    var LINK_DIST2 = LINK_DIST * LINK_DIST;
     var MOUSE_RADIUS = 150;       // 鼠标影响半径
+    var FRAME_STEP = 1000 / 30;   // 粒子背景按 30fps 跑，肉眼几乎无差别
+    var lastTime = 0;
 
     function resize() {
       W = canvas.width = window.innerWidth;
@@ -189,9 +209,18 @@
         : { dot: '139, 156, 255', line: '110, 160, 255' };
     }
 
-    function frame() {
+    // 主题色缓存，避免每帧读 DOM 属性再重建对象
+    var pal = palette();
+    new MutationObserver(function () { pal = palette(); })
+      .observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+
+    function frame(ts) {
+      rafId = requestAnimationFrame(frame);
+      if (ts - lastTime < FRAME_STEP - 2) return;   // 降频到约 30fps
+      lastTime = ts;
+
       ctx.clearRect(0, 0, W, H);
-      var c = palette();
+      var c = pal;
 
       for (var i = 0; i < particles.length; i++) {
         var p = particles[i];
@@ -216,29 +245,27 @@
       }
 
       // 粒子间连线
+      ctx.lineWidth = 1;
       for (var a = 0; a < particles.length; a++) {
         for (var b = a + 1; b < particles.length; b++) {
           var p1 = particles[a], p2 = particles[b];
           var dx = p1.x - p2.x, dy = p1.y - p2.y;
           var d2 = dx * dx + dy * dy;
-          if (d2 < LINK_DIST * LINK_DIST) {
-            var alpha = 0.16 * (1 - d2 / (LINK_DIST * LINK_DIST));
+          if (d2 < LINK_DIST2) {
+            var alpha = 0.16 * (1 - d2 / LINK_DIST2);
             ctx.beginPath();
             ctx.moveTo(p1.x, p1.y);
             ctx.lineTo(p2.x, p2.y);
             ctx.strokeStyle = 'rgba(' + c.line + ', ' + alpha.toFixed(3) + ')';
-            ctx.lineWidth = 1;
             ctx.stroke();
           }
         }
       }
-
-      rafId = requestAnimationFrame(frame);
     }
 
     resize();
     initParticles();
-    frame();
+    rafId = requestAnimationFrame(frame);
 
     var resizeTimer = null;
     window.addEventListener('resize', function () {
